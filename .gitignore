@@ -1,0 +1,13 @@
+# Explicitly allow only the public source distribution
+/*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/loopback_servers.py
+!/report_archive.py
+!/report_delivery.py
+!/simplight4.py
+!/simplight_reports.py
+!/simplight_audit.py
+!/simplight_win.py
+!/test_audit.py
