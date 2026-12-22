@@ -11,3 +11,12 @@
 !/simplight_audit.py
 !/simplight_win.py
 !/test_audit.py
+!/dgu_audit.py
+!/controls.msl.bin
+!/trend.msl.bin
+!/report_button.bin
+!/report_history.fr3.bin
+!/LabWrite.slz
+!/LabReport.slz
+!/test_lab.py
+!/.gitattributes

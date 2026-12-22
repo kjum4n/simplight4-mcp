@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TfrxReport Version="5.6.18" DotMatrixReport="False" IniFile="\Software\Fast Reports" PreviewOptions.Buttons="4095" PreviewOptions.Zoom="1" PrintOptions.Printer="По умолчанию" PrintOptions.PrintOnSheet="0" ReportOptions.CreateDate="43543,5182732639" ReportOptions.Description.Text="" ReportOptions.LastChange="45116,4158660648" ScriptLanguage="PascalScript" ScriptText.Text="&#13;&#10;begin&#13;&#10;&#13;&#10;end.">
+  <Datasets>
+    <item DataSet="ИсточникИсторииКаналов1" DataSetName="ИсточникИсторииКаналов1" />
+  </Datasets>
+  <TfrxDataPage Name="Data" Height="1000" Left="0" Top="0" Width="1000">
+    <THistorySet Name="ИсточникИсторииКаналов1" RangeBegin.Channel="-1" RangeBegin.Value="0" RangeEnd.Channel="-1" RangeEnd.Value="0" UserName="ИсточникИсторииКаналов1" TimeInterval.Channel="-1" TimeInterval.Value="0" PropData="05704C65667402640470546F700264085F436F6C756D6E730101065A2041676772656761746F723D226361466972737456616C756522204361636865643D2246616C736522204368616E6E656C49443D223122204368616E6E656C50726F70657274793D226370466F726D617474656456616C7565220000" />
+  </TfrxDataPage>
+  <TfrxReportPage Name="Page1" PaperWidth="730" PaperHeight="297" PaperSize="256" LeftMargin="10" RightMargin="10" TopMargin="10" BottomMargin="10" ColumnWidth="0" ColumnPositions.Text="" HGuides.Text="" VGuides.Text="">
+    <TfrxReportTitle Name="ReportTitle" FillType="ftBrush" FillGap.Top="0" FillGap.Left="0" FillGap.Bottom="0" FillGap.Right="0" Height="45,3543307086614" Left="0" Top="18,89765" Width="2683,4663">
+      <TfrxMemoView Name="ReportTitleMemo" Align="baLeft" Left="0" Top="0" Width="551,81138" Height="37,79527559" Font.Charset="1" Font.Color="-16777208" Font.Height="-19" Font.Name="Arial" Font.Style="1" ParentFont="False" WordWrap="False" Text="History" />
+      <TfrxMemoView Name="Memo3" Align="baRight" Left="2573,85993" Top="3,77953" Width="109,60637" Height="18,89765" AutoWidth="True" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[Date] [Time]" />
+    </TfrxReportTitle>
+    <TfrxMasterData Name="MasterData" FillType="ftBrush" FillGap.Top="0" FillGap.Left="0" FillGap.Bottom="0" FillGap.Right="0" Height="22,67718" Left="0" Top="222,99227" Width="2683,4663" ColumnWidth="0" ColumnGap="0" DataSet="ИсточникИсторииКаналов1" DataSetName="ИсточникИсторииКаналов1" RowCount="0">
+      <TfrxMemoView Name="Memo4" Align="baLeft" Left="0" Top="0" Width="132,283464566929" Height="22,67718" Frame.Typ="15" VAlign="vaCenter" Text="[ИсточникИсторииКаналов1.&quot;Поддиапазон.Начало&quot;]" />
+      <TfrxMemoView Name="Memo8" Align="baLeft" Left="132,283464566929" Top="0" Width="79,3700787401575" Height="22,67718" Frame.Typ="15" HAlign="haCenter" VAlign="vaCenter" Text="Parameter" />
+      </TfrxMasterData>
+    <TfrxPageFooter Name="PageFooter" FillType="ftBrush" FillGap.Top="0" FillGap.Left="0" FillGap.Bottom="0" FillGap.Right="0" Height="22,67718" Left="0" Top="306,14193" Width="2683,4663">
+      <TfrxMemoView Name="Memo1" Left="642,5201" Top="0" Width="75,5906" Height="18,89765" HAlign="haRight" Text="[Page#]" />
+    </TfrxPageFooter>
+    <TfrxPageHeader Name="PageHeader" FillType="ftBrush" FillGap.Top="0" FillGap.Left="0" FillGap.Bottom="0" FillGap.Right="0" Height="75,59055118" Left="0" Top="86,92919" Width="2683,4663">
+      <TfrxMemoView Name="Memo2" Align="baLeft" Left="0" Top="0" Width="132,28346457" Height="75,59055118" StretchMode="smActualHeight" Frame.Typ="15" VAlign="vaCenter" Text=" Дата    Время" />
+      <TfrxMemoView Name="Memo7" Align="baLeft" Left="132,28346457" Top="0" Width="79,3700787401575" Height="75,59055118" StretchMode="smActualHeight" Frame.Typ="15" HAlign="haCenter" VAlign="vaCenter" Text="Parameter" />
+      </TfrxPageHeader>
+  </TfrxReportPage>
+</TfrxReport>

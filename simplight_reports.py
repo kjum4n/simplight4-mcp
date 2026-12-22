@@ -1,4 +1,5 @@
 """SIMP Light 4. Offline report and script tools. Never execute embedded code."""
+import ntpath
 from pathlib import Path, PureWindowsPath
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -192,7 +193,7 @@ def patched(data,tree,edits):
     return out
 
 def clone(src,k,dst,new_name,channel_map,memos,period,current_ids):
-    if not re.fullmatch(r'[\w ()№.-]{1,90}',new_name) or new_name.endswith((' ','.')) or PureWindowsPath(new_name).is_reserved():
+    if not re.fullmatch(r'[\w ()№.-]{1,90}',new_name) or new_name.endswith((' ','.')) or ntpath.isreserved(new_name):
         raise ValueError('Expected new report name without folders or extension')
     target=T+new_name
     if any(norm(f) in (norm(target+'.fr3'),norm(target+'.sl')) for f in dst.files):raise ValueError('Template already exists')
@@ -372,6 +373,96 @@ def register(app):
         from report_delivery import shift
         a,b=shift(datetime.fromisoformat(at),times or ['08:00','20:00'])
         return dict(begin=a.isoformat(),end=b.isoformat())
+
+    @app.tool()
+    def report_button_copy(path:str,sha256:str,form:str,report:str,name:str,label:str,left:int,top:int,
+                           width:int=260,height:int=48,output:str='',expand_height:bool=False)->dict:
+        """Добавить кнопку baGenerateReport для существующего отчёта. Пустой output — проверка."""
+        from simplight4 import Form,form_index,rebuild,encoded,replace_form
+        import struct,hashlib
+        p=Project(path);k=pick(p,report);idx=form_index(p,form);f=Form(p.read(idx))
+        if p.sha!=sha256 or not label.strip() or len(label)>100 or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,48}',name) or any(o['name'].casefold()==name.casefold() for o in f.objects):
+            raise ValueError('Check SHA, label and unique component name')
+        data=Path(__file__).with_name('report_button.bin').read_bytes()
+        if hashlib.sha256(data).hexdigest()!='c22329dc5ab855e361e861da5e0ef7134e6c23e0d8e83a2501651ee675e8d30b':
+            raise ValueError('Button template changed')
+        src=Form.__new__(Form);src.data=data;src.pos=0;src.collections={};src.ranges={};src.objects=[]
+        src.component(None)
+        root=f.objects[0];props=root['props'];changes=[]
+        if min(left,top)<0 or width<50 or height<20 or left+width>props['ClientWidth'] or top+height>32767:
+            raise ValueError('Check geometry')
+        if top+height>props['ClientHeight']:
+            if not expand_height or props.get('AutoSize') or props.get('FullScreen'):raise ValueError('Not enough space')
+            delta=top+height-props['ClientHeight']
+            for key in ('Height','ClientHeight'):
+                a,b=root['spans'][key];props[key]+=delta;changes.append((a,b,encoded(f.data[a],props[key])))
+        _,_,ns,ne,_=src.ranges[0];ed=[(ns,ne,encoded(6,name)[1:])]
+        link='ReportName='+k[len(T):-4]
+        for key,val in {'Left':left,'Top':top,'Width':width,'Height':height,'ReleasedText':label,
+                        'Text':[label,src.objects[0]['props']['PressedText']],'ParameterMap.Strings':[link]}.items():
+            a,b=src.objects[0]['spans'][key]
+            data2=b'\1'+b''.join(encoded(20,x) for x in val)+b'\0' if isinstance(val,list) else encoded(data[a],val)
+            ed.append((a,b,data2))
+        body=rebuild(f.data,changes)[:-1]+rebuild(data,ed)+b'\0'
+        body=body[:18]+struct.pack('<I',len(body)-22)+body[22:]
+        obj=Form(body).objects[-1];d=obj['props']
+        if obj['name']!=name or d['Action']!='baGenerateReport' or d['ParameterMap.Strings']!=[link] or d['Tag']!=-1:
+            raise ValueError('Report button validation failed')
+        return replace_form(p,idx,body,f.objects+[obj],output,dict(object=name,report=link))
+
+
+    @app.tool()
+    def create_history_report_copy(path:str,sha256:str,new_name:str,title:str,channel_ids:list[int],
+                                   begin:str,end:str,seconds:int,output:str='',labels:list[str]|None=None,
+                                   start_id:int|None=None,end_id:int|None=None)->dict:
+        """Новый FR3 с историей и экспортом XLSX. Первое значение интервала. Локальные даты ISO, шаг в секундах, до 12 столбцов. Границы можно связать с датами в каналах."""
+        import copy,hashlib
+        p=Project(path);a=datetime.fromisoformat(begin);b=datetime.fromisoformat(end)
+        if sha256!=p.sha or a.tzinfo or b.tzinfo or a.year<1900 or a>=b or seconds<1 or (b-a).total_seconds()/seconds>100000:
+            raise ValueError('SHA, interval or time range invalid')
+        if not re.fullmatch(r'[\w ()№.-]{1,90}',new_name) or new_name.endswith((' ','.')) or ntpath.isreserved(new_name):raise ValueError('Invalid file name')
+        if not 1<=len(channel_ids)<=12 or len(set(channel_ids))!=len(channel_ids):raise ValueError('Expected 1–12 distinct columns')
+        rows=[p.ids[i] for i in channel_ids]
+        if any(not r['Save'] or not r['Active'] or not r['Enable'] or re.search(r'["\[\]\r\n(),]',r['Name']) for r in rows):raise ValueError('Expected archived channels with plain names')
+        labels=labels or [r['Name'] for r in rows]
+        if len(rows)!=len(labels) or any(not v.strip() or re.search(r'[\[\]\r\n]',v) or len(v)>120 for v in labels+[title]):raise ValueError('Check titles')
+        data=Path(__file__).with_name('report_history.fr3.bin').read_bytes()
+        if hashlib.sha256(data).hexdigest()!='47f711895ee2b2a331f238ae304d5c47c40905b7be13a99f977ab7814dfed010':raise ValueError('Template changed')
+        tree=safe_xml(data);ds=tree.find('.//THistorySet');pref,cols=unpack_columns(ds)
+        ds.set('PropData',pack(pref,[cols[0].replace('ChannelID="1"',f'ChannelID="{i}"') for i in channel_ids]))
+        for role,dt,link in [('RangeBegin',a,start_id),('RangeEnd',b,end_id)]:
+            if link is not None:
+                if p.ids[link]['ItemType']!=7:raise ValueError('DateTime required')
+                ds.set(role+'.Channel',str(link))
+            ds.set(role+'.Value',format((dt-datetime(1899,12,30)).total_seconds()/86400,'.11f').replace('.',','))
+        ds.set('TimeInterval.Value',str(seconds))
+        page=tree.find('.//TfrxReportPage');width=max(720,180+len(rows)*150)
+        page.set('PaperWidth',str(round(width/3.77952756+20,3)).replace('.',','))
+        for band in page:band.set('Width',str(width))
+        head=page.find('TfrxReportTitle')
+        head[0].set('Text',title);head[0].set('Width',str(width-175));head[1].set('Left',str(width-170));head[1].set('Width','170')
+        for kind in ['TfrxPageHeader','TfrxMasterData']:
+            band=page.find(kind);header=kind=='TfrxPageHeader';model=band[1];band.remove(model)
+            band[0].set('Width','180')
+            if header:band[0].set('Text','Начало интервала')
+            cw=(width-180)/len(rows)
+            for j,r in enumerate(rows):
+                cell=copy.deepcopy(model)
+                cell.set('Name',('Caption' if header else 'Reading')+str(j+1))
+                cell.set('Width',str(round(cw,6)).replace('.',','))
+                cell.set('Left',str(round(180+j*cw,6)).replace('.',','))
+                field='['+ds.get('UserName')+'."('+r['Name']+', Первое значение).ФорматированноеЗначение"]'
+                cell.set('Text',labels[j] if header else field);band.append(cell)
+        name=T+new_name
+        if any(norm(f) in [norm(name+'.fr3'),norm(name+'.sl')] for f in p.files):raise ValueError('Template exists')
+        content=b'<?xml version="1.0" encoding="utf-8" standalone="no"?>\r\n'+ET.tostring(tree,encoding='utf8',xml_declaration=False)
+        template=read_report(p,name+'.fr3',safe_xml(content))
+        problems=[w for w in template['issues'] if w!='Не задан экспортёр']
+        if problems:raise ValueError(problems)
+        changes={name+'.fr3':content,name+'.sl':b'{"exporter":{"className":"TslXLSXExport"}}\n'}
+        result=dict(report=new_name,files=list(changes),columns=len(rows),aggregation='caFirstValue')
+        if output:result.update(save_sources(p,changes,output))
+        return result
 
 
 def check_document(data,extension):

@@ -941,6 +941,102 @@ def add_modbus_tcp_copy(path:str,sha256:str,node:str,device:str,ip:str,port:int,
         result.update(save_sources(p,{MB_FILE:new},output))
     return result
 
+def _extended80(x):
+    # Delphi TWriter vaExtended (little endian x87)
+    if type(x) not in (int,float) or not math.isfinite(x):
+        raise ValueError('Expected a finite number')
+    if not x:return b'\x05'+bytes(10)
+    m,e=math.frexp(abs(x))
+    return b'\x05'+struct.pack('<QH',int(m*2**64),e+16382+(32768 if x<0 else 0))
+
+def _control_record(src,idx,spec,row):
+    o=src.objects[idx]
+    a,cls,ns,ne,b=src.ranges[idx]
+    v=o['props']
+    if (cls!=a or any(c['parent']==idx for c in src.objects) or any(k.startswith('On') for k in v)
+        or any(l['ChannelID']!=-1 for l in v['ChannelLinks'])):
+        raise ValueError('Unsafe template')
+    name=spec['name']
+    patches=[(ns-a,ne-a,bytes([len(name)])+name.encode('ascii'))]
+    def setprop(key,value):
+        i,j=o['spans'][key]
+        if type(value)==bool:raw=bytes([8+int(value)])
+        elif isinstance(value,bytes):raw=value
+        else:raw=encoded(src.data[i],value)
+        patches.append((i-a,j-a,raw))
+    for key in ['Left','Top','Width','Height']:
+        setprop(key,spec[key.lower()])
+    setprop('Tag',row['ID'])
+    setprop('Alias',name)
+    setprop('Hint',row['Name'])
+    if spec['kind']=='button':
+        text=spec['label']
+        val=spec['value']
+        if not isinstance(text,str) or not text.strip() or len(text)>100:
+            raise ValueError('Invalid caption')
+        if (type(val) not in (float,int) or not row['LowScale']<=val<=row['HighScale']
+                or (row['OPCServer']=='ModBus' and not float(val).is_integer())):
+            raise ValueError('Check preset value against channel limits')
+        if v['Action']!='baWriteChannelValue':raise ValueError('Not a write button')
+        for key in ('ReleasedText','PressedText'):setprop(key,text)
+        setprop('Text',b'\x01'+encoded(20,text)*2+b'\x00')
+        setprop('WriteValue',_extended80(val))
+        setprop('WriteConfirmation',True)
+        setprop('Autosize',False)
+        setprop('ReleasedColor',encoded(4,0xeac28a))
+        setprop('ClearPaint',False)
+    else:
+        setprop('ScaleMax',_extended80(row['HighScale']))
+        setprop('ScaleMin',_extended80(row['LowScale']))
+        setprop('OffsetValue',_extended80(1 if row['ValFormat']==0 else 0.01))
+        setprop('ShowButton',True)
+        setprop('ShowMsg',True)
+        setprop('ConfirmText','Записать значение в '+row['Name']+'?')
+    return rebuild(src.data[a:b],patches)
+
+@app.tool()
+def create_controls_copy(path:str,sha256:str,form:str,controls:list[dict],output:str='')->dict:
+    """Кнопки записи и числовые задатчики на копии. Каждый объект: kind (button/input), name, channel_id, left, top, width, height. Для button также label и value. Только каналы с разрешённой записью. Без output — предпросмотр."""
+    import re
+    p=Project(path)
+    if p.sha!=sha256 or not 1<=len(controls)<=50:raise ValueError('Check hash and count')
+    idx=form_index(p,form)
+    data=p.read(idx)
+    f=Form(data)
+    root=f.objects[0]['props']
+    names={s.casefold() for o in f.objects for s in (o['name'],o['props'].get('Alias',''))}
+    raw_templates=Path(__file__).with_name('controls.msl.bin').read_bytes()
+    if hashlib.sha256(raw_templates).hexdigest()!='b7dcfcaab0f96c7f6237fc061e32dfdd566fa46485ec97c8bef7684df2254ca3':
+        raise ValueError('Unexpected control templates')
+    templates=Form(raw_templates)
+    result=[];parts=[]
+    for item in controls:
+        kind=item['kind']
+        if kind not in ('button','input') or set(item)!=set('name kind channel_id left top width height'.split())|({'label','value'} if kind=='button' else set()):
+            raise ValueError('Unexpected fields')
+        name=item['name'];row=p.ids[item['channel_id']]
+        if not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}',name) or name.casefold() in names:
+            raise ValueError('Duplicate or invalid name')
+        names.add(name.casefold())
+        if row['Access']!=3 or not row['Active'] or not row['Enable'] or row['ItemType'] not in (2,3,4,5,17,18,19) or row['MathOut'] or row['Math']:
+            raise ValueError('Expected active read/write numeric channel without conversion')
+        for axis,size in [('left','width'),('top','height')]:
+            pos,n=item[axis],item[size]
+            if type(pos)!=int or type(n)!=int or min(pos,n-1)<0 or pos+n>root['Client'+size.title()]:
+                raise ValueError('Outside form')
+        parts.append(_control_record(templates,1 if kind=='button' else 2,item,row))
+        result.append(dict(name=name,kind=kind,channel=row['Name'],channel_id=row['ID']))
+    raw=data[:-1]+b''.join(parts)+b'\0'
+    raw=raw[:18]+struct.pack('<I',len(raw)-22)+raw[22:]
+    check=Form(raw)
+    added=check.objects[len(f.objects):]
+    if len(added)!=len(result):raise ValueError('Invalid number of controls')
+    for o,r in zip(added,result):
+        if o['name']!=r['name'] or o['props']['Tag']!=r['channel_id'] or o['kind']!=('TslDigitalEdit' if r['kind']=='input' else 'TlcMultiFunctionalButton'):
+            raise ValueError('Invalid control')
+    return replace_form(p,idx,raw,f.objects+added,output,dict(created=result))
+
+
 
 @app.tool()
 def configure_archive_copy(path:str,sha256:str,channel_ids:list[int],enabled:bool=True,
@@ -968,6 +1064,93 @@ def configure_archive_copy(path:str,sha256:str,channel_ids:list[int],enabled:boo
         result.update(save_sources(p,{p.files[p.index-2]:zlib.compress(raw)},output))
     return result
 
+def _plot(name,rows,left,top,width,height,seconds,maximum,colors,order):
+    data=Path(__file__).with_name('trend.msl.bin').read_bytes()
+    if hashlib.sha256(data).hexdigest()!='ce7c5d824e3da7848290670f75c44eeccd138607d0c7d1f71b7b202109384fb5':
+        raise ValueError('Wrong trend template')
+    src=Form(data)
+    obj=src.objects[1]
+    start,_,ns,ne,end=src.ranges[1]
+    patches=[(ns,ne,encoded(6,name)[1:])]
+    def change(spans,key,val):
+        a,b=spans[key]
+        patches.append((a,b,_extended80(val) if data[a]==5 else encoded(data[a],val)))
+    for k,v in dict(Left=left,Top=top,Width=width,Height=height,ChannelCountProperty=len(rows),
+                    Alias=name,TabOrder=order).items():
+        change(obj['spans'],k,v)
+    for axis,span in [('XAxisManager',seconds/86400),('YAxisManager',maximum)]:
+        item=obj['props'][axis][0]
+        spans=src.collections[id(item)]
+        change(spans,'Span',span)
+        change(spans,'DesiredIncrement',span/6 if axis[0]=='X' else span/5)
+        if axis[0]=='X':change(spans,'DateTimeFormat','hh:nn:ss')
+    change(obj['spans'],'BaseYAxis.Span',maximum)
+    change(obj['spans'],'BaseYAxis.DesiredIncrement',maximum/5)
+    a,b=obj['spans']['ChannelManager']
+    # Native second pen includes an explicit colour, unlike the default red pen.
+    pens=obj['props']['ChannelManager']
+    pos=src.collections[id(pens[1])]
+    header=b'\x01\x04Name'
+    first=pos['Name'][0]-len(header)
+    last=src.collections[id(pens[2])]['Name'][0]-len(header)
+    if not all(data.startswith(header,i) for i in (first,last)):
+        raise ValueError('Unexpected pen encoding')
+    parts=[]
+    for row,color in zip(rows,colors):
+        edits=[]
+        for k,x in dict(Tag=row['ID'],Name=row['Name'],TitleText=row['Name'],Color=color).items():
+            u,v=pos[k]
+            edits.append((u-first,v-first,encoded(4 if k=='Color' else data[u],x)))
+        parts.append(rebuild(data[first:last],edits))
+    patches.append((a,b,b'\x0e'+b''.join(parts)+b'\0'))
+    return rebuild(data[start:end],[(a-start,b-start,x) for a,b,x in patches])
+
+@app.tool()
+def create_trend_copy(path:str,sha256:str,form:str,name:str,channel_ids:list[int],
+                      left:int,top:int,width:int,height:int,output:str='',seconds:int=300,
+                      maximum:float=100,colors:list[str]|None=None,expand_height:bool=False)->dict:
+    """Добавить Тренд (Pro) на копию MSL внутри SLZ. 1–8 числовых каналов, окно 30–86400 с, шкала 0..maximum, цвета #RRGGBB. expand_height разрешает увеличить высоту формы."""
+    import re
+    p=Project(path)
+    idx=form_index(p,form)
+    f=Form(p.read(idx))
+    if p.sha!=sha256 or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,47}',name) or any(o['name'].casefold()==name.casefold() for o in f.objects):
+        raise ValueError('Check SHA and unique component name')
+    if not 1<=len(channel_ids)<=8 or len(set(channel_ids))!=len(channel_ids):
+        raise ValueError('Expected 1 to 8 distinct channel IDs')
+    rows=[p.ids[c] for c in channel_ids]
+    if any(r['ItemType'] not in (2,3,4,5,17,18,19) or not r['Name'] or len(r['Name'].encode('cp1251'))>255 for r in rows):
+        raise ValueError('Use named numeric channels')
+    if colors is None:
+        colors=['#D12D31','#135FC6','#00804A','#843DBB','#DB6900','#008898','#683D27','#303040'][:len(rows)]
+    if len(colors)!=len(rows) or any(not re.fullmatch('#[0-9a-fA-F]{6}',c) for c in colors):
+        raise ValueError('One #RRGGBB colour per channel')
+    palette=[int.from_bytes(bytes.fromhex(c[1:]),'little') for c in colors]
+    root=f.objects[0]
+    props=root['props']
+    if (min(left,top)<0 or width<360 or height<180 or left+width>props['ClientWidth']
+        or top+height>32767 or not 30<=seconds<=86400 or not 0<maximum<=1e12):
+        raise ValueError('Invalid geometry, X or Y range')
+    patches=[]
+    if top+height>props['ClientHeight']:
+        if not expand_height or props.get('AutoSize') or props.get('FullScreen'):
+            raise ValueError('Not enough vertical space')
+        delta=top+height-props['ClientHeight']
+        for key in ('Height','ClientHeight'):
+            a,b=root['spans'][key]
+            props[key]+=delta
+            patches.append((a,b,encoded(f.data[a],props[key])))
+    record=_plot(name,rows,left,top,width,height,seconds,maximum,palette,
+                 1+max((o['props'].get('TabOrder',-1) for o in f.objects),default=-1))
+    raw=rebuild(f.data,patches)[:-1]+record+b'\0'
+    raw=raw[:18]+struct.pack('<I',len(raw)-22)+raw[22:]
+    added=Form(raw).objects[-1]
+    lines=added['props']['ChannelManager']
+    if added['kind']!='TslPlot' or added['name']!=name or [(l['Tag'],l['Name'],l['Color']) for l in lines]!=[(r['ID'],r['Name'],c) for r,c in zip(rows,palette)]:
+        raise ValueError('Trend verification failed')
+    result=dict(name=name,channels=channel_ids,colors=colors,seconds=seconds,maximum=maximum,
+                not_archived=[r['ID'] for r in rows if not r['Save']])
+    return replace_form(p,idx,raw,f.objects+[added],output,result)
 
 @app.tool()
 def trend_bindings(path:str,form:str)->dict:
@@ -992,6 +1175,8 @@ def trend_bindings(path:str,form:str)->dict:
 if __name__=='__main__':
     from simplight_reports import register as register_reports
     from report_archive import register as register_archive
+    from dgu_audit import register as register_dgu
+    register_dgu(app)
     register_archive(app)
     register_reports(app)
     import sys
