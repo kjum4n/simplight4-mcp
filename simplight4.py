@@ -1185,4 +1185,6 @@ if __name__=='__main__':
         register(app)
     from simplight_audit import register as register_audit
     register_audit(app)
+    from simplight_extra import register as register_extra
+    register_extra(app)
     app.run(transport='stdio')

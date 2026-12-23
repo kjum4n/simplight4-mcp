@@ -38,6 +38,9 @@ def license_budget(path: str, tag_limit: int, reserve: int = 0) -> dict:
         raise ValueError("Invalid limit or reserve")
     p = Project(path)
     return dict(sha256=p.sha, **capacity(p, tag_limit), reserve=reserve,
+                reserve_met=len(p.rows)+reserve<=tag_limit,
+                available_after_reserve=tag_limit-len(p.rows)-reserve,
+                utilization_pct=round(100*len(p.rows)/tag_limit, 2),
                 reduce_by=max(0, len(p.rows)+reserve-tag_limit),
                 largest_groups=Counter(r.get("Group","") for r in p.rows).most_common(20))
 
@@ -334,7 +337,11 @@ def write_audit(path: str, baseline: str = "", offset: int = 0, limit: int = 50)
                for src,dst in sorted(b.writes) if dst in b.influence]
         items += [dict(kind="control",form=k[0],component=k[1],target=v[0],direct=v[0] in b.hw)
                   for k,v in sorted(b.routes.items())]
+    direct=lambda obj: {(s,t) for s,t in obj.writes if t in obj.hw}
     return dict(current=b.summary(),baseline=a.summary() if a else None,
+                direct_script_pairs=len(direct(b)),
+                added_direct_pairs=len(direct(b)-direct(a)) if a else None,
+                removed_direct_pairs=len(direct(a)-direct(b)) if a else None,
                 categories=dict(Counter(x["kind"] for x in items)),**page(items,offset,limit),
                 scope="Potential static dependencies, including disabled scripts. Dynamic calls and external code need review.")
 

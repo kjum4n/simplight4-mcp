@@ -20,3 +20,6 @@
 !/LabReport.slz
 !/test_lab.py
 !/.gitattributes
+
+!/simplight_extra.py
+!/test_extra.py

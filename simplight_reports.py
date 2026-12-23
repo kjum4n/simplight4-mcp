@@ -411,58 +411,60 @@ def register(app):
         return replace_form(p,idx,body,f.objects+[obj],output,dict(object=name,report=link))
 
 
-    @app.tool()
-    def create_history_report_copy(path:str,sha256:str,new_name:str,title:str,channel_ids:list[int],
-                                   begin:str,end:str,seconds:int,output:str='',labels:list[str]|None=None,
-                                   start_id:int|None=None,end_id:int|None=None)->dict:
-        """Новый FR3 с историей и экспортом XLSX. Первое значение интервала. Локальные даты ISO, шаг в секундах, до 12 столбцов. Границы можно связать с датами в каналах."""
-        import copy,hashlib
-        p=Project(path);a=datetime.fromisoformat(begin);b=datetime.fromisoformat(end)
-        if sha256!=p.sha or a.tzinfo or b.tzinfo or a.year<1900 or a>=b or seconds<1 or (b-a).total_seconds()/seconds>100000:
-            raise ValueError('SHA, interval or time range invalid')
-        if not re.fullmatch(r'[\w ()№.-]{1,90}',new_name) or new_name.endswith((' ','.')) or ntpath.isreserved(new_name):raise ValueError('Invalid file name')
-        if not 1<=len(channel_ids)<=12 or len(set(channel_ids))!=len(channel_ids):raise ValueError('Expected 1–12 distinct columns')
-        rows=[p.ids[i] for i in channel_ids]
-        if any(not r['Save'] or not r['Active'] or not r['Enable'] or re.search(r'["\[\]\r\n(),]',r['Name']) for r in rows):raise ValueError('Expected archived channels with plain names')
-        labels=labels or [r['Name'] for r in rows]
-        if len(rows)!=len(labels) or any(not v.strip() or re.search(r'[\[\]\r\n]',v) or len(v)>120 for v in labels+[title]):raise ValueError('Check titles')
-        data=Path(__file__).with_name('report_history.fr3.bin').read_bytes()
-        if hashlib.sha256(data).hexdigest()!='47f711895ee2b2a331f238ae304d5c47c40905b7be13a99f977ab7814dfed010':raise ValueError('Template changed')
-        tree=safe_xml(data);ds=tree.find('.//THistorySet');pref,cols=unpack_columns(ds)
-        ds.set('PropData',pack(pref,[cols[0].replace('ChannelID="1"',f'ChannelID="{i}"') for i in channel_ids]))
-        for role,dt,link in [('RangeBegin',a,start_id),('RangeEnd',b,end_id)]:
-            if link is not None:
-                if p.ids[link]['ItemType']!=7:raise ValueError('DateTime required')
-                ds.set(role+'.Channel',str(link))
-            ds.set(role+'.Value',format((dt-datetime(1899,12,30)).total_seconds()/86400,'.11f').replace('.',','))
-        ds.set('TimeInterval.Value',str(seconds))
-        page=tree.find('.//TfrxReportPage');width=max(720,180+len(rows)*150)
-        page.set('PaperWidth',str(round(width/3.77952756+20,3)).replace('.',','))
-        for band in page:band.set('Width',str(width))
-        head=page.find('TfrxReportTitle')
-        head[0].set('Text',title);head[0].set('Width',str(width-175));head[1].set('Left',str(width-170));head[1].set('Width','170')
-        for kind in ['TfrxPageHeader','TfrxMasterData']:
-            band=page.find(kind);header=kind=='TfrxPageHeader';model=band[1];band.remove(model)
-            band[0].set('Width','180')
-            if header:band[0].set('Text','Начало интервала')
-            cw=(width-180)/len(rows)
-            for j,r in enumerate(rows):
-                cell=copy.deepcopy(model)
-                cell.set('Name',('Caption' if header else 'Reading')+str(j+1))
-                cell.set('Width',str(round(cw,6)).replace('.',','))
-                cell.set('Left',str(round(180+j*cw,6)).replace('.',','))
-                field='['+ds.get('UserName')+'."('+r['Name']+', Первое значение).ФорматированноеЗначение"]'
-                cell.set('Text',labels[j] if header else field);band.append(cell)
-        name=T+new_name
-        if any(norm(f) in [norm(name+'.fr3'),norm(name+'.sl')] for f in p.files):raise ValueError('Template exists')
-        content=b'<?xml version="1.0" encoding="utf-8" standalone="no"?>\r\n'+ET.tostring(tree,encoding='utf8',xml_declaration=False)
-        template=read_report(p,name+'.fr3',safe_xml(content))
-        problems=[w for w in template['issues'] if w!='Не задан экспортёр']
-        if problems:raise ValueError(problems)
-        changes={name+'.fr3':content,name+'.sl':b'{"exporter":{"className":"TslXLSXExport"}}\n'}
-        result=dict(report=new_name,files=list(changes),columns=len(rows),aggregation='caFirstValue')
-        if output:result.update(save_sources(p,changes,output))
-        return result
+    app.tool()(create_history_report_copy)
+
+def create_history_report_copy(path:str,sha256:str,new_name:str,title:str,channel_ids:list[int],
+                               begin:str,end:str,seconds:int,output:str='',labels:list[str]|None=None,
+                               start_id:int|None=None,end_id:int|None=None)->dict:
+    """Новый FR3 с историей и экспортом XLSX. Первое значение интервала. Локальные даты ISO, шаг в секундах, до 12 столбцов. Границы можно связать с датами в каналах."""
+    from simplight4 import Project, save_sources
+    import copy,hashlib
+    p=Project(path);a=datetime.fromisoformat(begin);b=datetime.fromisoformat(end)
+    if sha256!=p.sha or a.tzinfo or b.tzinfo or a.year<1900 or a>=b or seconds<1 or (b-a).total_seconds()/seconds>100000:
+        raise ValueError('SHA, interval or time range invalid')
+    if not re.fullmatch(r'[\w ()№.-]{1,90}',new_name) or new_name.endswith((' ','.')) or ntpath.isreserved(new_name):raise ValueError('Invalid file name')
+    if not 1<=len(channel_ids)<=12 or len(set(channel_ids))!=len(channel_ids):raise ValueError('Expected 1–12 distinct columns')
+    rows=[p.ids[i] for i in channel_ids]
+    if any(not r['Save'] or not r['Active'] or not r['Enable'] or re.search(r'["\[\]\r\n(),]',r['Name']) for r in rows):raise ValueError('Expected archived channels with plain names')
+    labels=labels or [r['Name'] for r in rows]
+    if len(rows)!=len(labels) or any(not v.strip() or re.search(r'[\[\]\r\n]',v) or len(v)>120 for v in labels+[title]):raise ValueError('Check titles')
+    data=Path(__file__).with_name('report_history.fr3.bin').read_bytes()
+    if hashlib.sha256(data).hexdigest()!='47f711895ee2b2a331f238ae304d5c47c40905b7be13a99f977ab7814dfed010':raise ValueError('Template changed')
+    tree=safe_xml(data);ds=tree.find('.//THistorySet');pref,cols=unpack_columns(ds)
+    ds.set('PropData',pack(pref,[cols[0].replace('ChannelID="1"',f'ChannelID="{i}"') for i in channel_ids]))
+    for role,dt,link in [('RangeBegin',a,start_id),('RangeEnd',b,end_id)]:
+        if link is not None:
+            if p.ids[link]['ItemType']!=7:raise ValueError('DateTime required')
+            ds.set(role+'.Channel',str(link))
+        ds.set(role+'.Value',format((dt-datetime(1899,12,30)).total_seconds()/86400,'.11f').replace('.',','))
+    ds.set('TimeInterval.Value',str(seconds))
+    page=tree.find('.//TfrxReportPage');width=max(720,180+len(rows)*150)
+    page.set('PaperWidth',str(round(width/3.77952756+20,3)).replace('.',','))
+    for band in page:band.set('Width',str(width))
+    head=page.find('TfrxReportTitle')
+    head[0].set('Text',title);head[0].set('Width',str(width-175));head[1].set('Left',str(width-170));head[1].set('Width','170')
+    for kind in ['TfrxPageHeader','TfrxMasterData']:
+        band=page.find(kind);header=kind=='TfrxPageHeader';model=band[1];band.remove(model)
+        band[0].set('Width','180')
+        if header:band[0].set('Text','Начало интервала')
+        cw=(width-180)/len(rows)
+        for j,r in enumerate(rows):
+            cell=copy.deepcopy(model)
+            cell.set('Name',('Caption' if header else 'Reading')+str(j+1))
+            cell.set('Width',str(round(cw,6)).replace('.',','))
+            cell.set('Left',str(round(180+j*cw,6)).replace('.',','))
+            field='['+ds.get('UserName')+'."('+r['Name']+', Первое значение).ФорматированноеЗначение"]'
+            cell.set('Text',labels[j] if header else field);band.append(cell)
+    name=T+new_name
+    if any(norm(f) in [norm(name+'.fr3'),norm(name+'.sl')] for f in p.files):raise ValueError('Template exists')
+    content=b'<?xml version="1.0" encoding="utf-8" standalone="no"?>\r\n'+ET.tostring(tree,encoding='utf8',xml_declaration=False)
+    template=read_report(p,name+'.fr3',safe_xml(content))
+    problems=[w for w in template['issues'] if w!='Не задан экспортёр']
+    if problems:raise ValueError(problems)
+    changes={name+'.fr3':content,name+'.sl':b'{"exporter":{"className":"TslXLSXExport"}}\n'}
+    result=dict(report=new_name,files=list(changes),columns=len(rows),aggregation='caFirstValue')
+    if output:result.update(save_sources(p,changes,output))
+    return result
 
 
 def check_document(data,extension):
